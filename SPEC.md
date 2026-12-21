@@ -111,6 +111,47 @@ Escolha **Sou cliente / Sou cabeleireira** → WhatsApp → "Receber código" �
 ### 4.8 Termos e privacidade
 6 seções (o que faz, agendamento/cancelamento, pagamento, dados coletados, uso dos dados, direitos LGPD). **Marcado como rascunho para revisão jurídica** — não publicar sem revisão.
 
+### 4.9 Perfis não reivindicados e "Fazer contato" (PROPOSTA, ainda sem tela no .pen)
+
+Objetivo: mostrar no site profissionais que ainda não estão na plataforma, medir interesse real da cliente e usar essa demanda para convencer a profissional a entrar.
+
+**Estados do perfil** (`Profissional.status`): `nao_reivindicado` → `convidado` → `cadastro_incompleto` → `ativo`.
+
+**Card "Fazer contato"** (perfil não reivindicado, em Buscar/Início):
+- Aparece na lista com selo claro, ex. "Ainda não está na HomeHair". Sem horários livres e sem preço de agenda (não há como reservar de verdade).
+- Botão "Fazer contato" registra um `InteresseCliente(profissionalId, clienteId?, servico, bairro, dia/horário desejado, criadoEm)`. A cliente deixa o WhatsApp para ser avisada.
+- A cliente vê: "Vamos avisar a profissional. Você será chamada quando ela entrar."
+
+**Convite à profissional** (a partir dos cliques):
+- Contador por perfil: `interessesPendentes`. Ao passar de um limiar (ex. 1) a profissional entra na fila de convite.
+- Mensagem enviada por canal comercial dela (ver política de contato): "Você tem N clientes querendo atendimento na sua região. Complete seu perfil para recebê-las." Usar só números **reais**.
+- Link de "reivindicar perfil" leva a cadastro com verificação (código por WhatsApp do número do perfil).
+
+**Agendamento com múltiplas profissionais (vale para ativas e não ativas, sem mudança de UX para a cliente)**:
+- A cliente pode enviar o mesmo pedido (serviço, dia/horário, endereço) a **mais de uma profissional**. Os pedidos formam um grupo (`SolicitacaoAgendamento`).
+- O agendamento só é **fechado quando uma profissional aceita**. Nesse instante os demais pedidos do grupo viram `cancelado_outra_aceitou`, e as profissionais envolvidas são avisadas.
+- Perfil `cadastro_incompleto` ou `nao_reivindicado` participa do grupo normalmente: o pedido fica `pendente` e só é visto quando ela ativar o perfil (ou expira). A cliente não precisa saber a diferença.
+- Se o pedido para uma profissional não ativa ainda estiver aberto quando outra aceitar, ele é cancelado como os demais (e conta como "interesse atendido por outra" para o convite, ver abaixo).
+- A cliente só recebe "agendamento aceito" quando alguém aceita. Se ninguém aceitar até o prazo (ex. 24 a 48 h, ou antes do horário pedido), o grupo expira e a cliente recebe sugestões de outras profissionais.
+
+**Regras e riscos a decidir antes de implementar**
+1. **Dados e imagem de terceiros (LGPD).** Exibir nome, foto, bio e @ de uma profissional sem consentimento é tratamento de dado pessoal. Opções: perfil reduzido com só dados comerciais públicos que ela divulgou, base legal documentada (legítimo interesse), **canal de remoção em um clique** ("Esse perfil é meu / Remover"), nunca usar foto sem permissão. Revisão jurídica recomendada.
+2. **Não fabricar demanda.** A mensagem "temos clientes esperando" só pode citar interesses reais registrados, com número real. Evitar urgência falsa.
+3. **Não passar a impressão de parceria.** O selo "Ainda não está na HomeHair" e a ausência de logo/aval evitam parecer que ela endossa o serviço.
+4. **Cliente frustrada.** Pedido que nunca é aceito prejudica a marca: limitar quantos perfis não ativos aparecem, priorizar ativos nos resultados, e expirar pedidos com aviso.
+5. **Contato com a profissional**: só pelo canal comercial que ela divulga, uma abordagem mais um lembrete, com opção de não ser contatada (lista de bloqueio).
+6. **Avaliações e nota**: perfil não reivindicado não deve exibir nota nem depoimentos.
+
+**Regras do grupo de pedidos (concorrência)**
+- **Aceite atômico**: dois aceites simultâneos não podem fechar duas visitas. Usar transação com trava no grupo (`UPDATE ... WHERE grupo.status = 'aberto'`); quem perde recebe "esse horário já foi fechado".
+- **Reserva de horário**: o pedido pendente **não** bloqueia a agenda da profissional (senão ela perde horários para pedidos que serão cancelados). Ao aceitar, valida-se de novo que o horário continua livre.
+- **Limite**: máximo de profissionais por grupo (ex. 3 a 5) para evitar spam às profissionais e distorção do contador de interesse.
+- **Convite à profissional**: contar interesse como "pedidos abertos de grupos ainda não fechados". Quando outra profissional aceita, o interesse deixa de ser contado, para a mensagem "N clientes esperando" continuar verdadeira.
+- **Preço e duração** variam por profissional, então cada pedido guarda o próprio total; o total final é o da profissional que aceitou.
+- **Avisos**: ao fechar, cada profissional cancelada recebe aviso curto; a cliente recebe um único WhatsApp com a profissional escolhida.
+
+**Modelo** (acréscimos): `Profissional.origem(cadastro|prospeccao)`, `Profissional.reivindicadoEm`, `InteresseCliente`, `ConviteProfissional(profissionalId, canal, enviadoEm, interessesNaEpoca, status, optOut)`, `SolicitacaoAgendamento(id, clienteId, servicos, inicioDesejado, enderecoId, status: aberto|fechado|expirado, agendamentoFinalId)`, `Agendamento.solicitacaoId`, `Agendamento.status += cancelado_outra_aceitou | expirado`.
+
 ## 5. Site de captação (posicionamento: plataforma para a profissional)
 
 > **Atualizado** a partir da nova versão do `.pen`. A frase-chave mudou de "Trabalhe como HomeHair" (a profissional vira parte da marca) para **"Mais clientes. Agenda em dia. Ganhos sob controle."**: a HomeHair é a **plataforma** que a profissional usa para captar clientes, gerenciar atendimentos e acompanhar o financeiro. "Você segue sendo a sua marca. A gente cuida do resto." O nome do frame no arquivo ainda é "Site - Trabalhe como HomeHair".
@@ -179,7 +220,7 @@ CodigoLogin    whatsapp, codigoHash, expiraEm, tentativas
 ## 8. Fluxos e regras
 
 1. **Agendar (cliente)**: CEP → busca (dia/filtros) → perfil → escolher horário + serviços + endereço → cria `Agendamento(pendente)` → profissional aceita → `confirmado` → WhatsApp com detalhes e link de remarcar/cancelar.
-   - *Inferência*: o painel mostra "Pedidos" e "Aguardando resposta", logo o agendamento é **sujeito à aceite**; a tela de confirmação para a cliente diz "Visita agendada!" — decidir se o horário é reservado imediatamente (ver Lacunas).
+   - *Definido*: o agendamento é **sujeito a aceite**. A cliente pode enviar o pedido a **várias profissionais**; o primeiro aceite fecha o agendamento e cancela os demais (ver 4.9). A tela "Visita agendada!" só aparece depois do aceite. Pedido pendente não bloqueia a agenda da profissional.
 2. **Disponibilidade exibida** = horários da profissional (Disponibilidade) − Bloqueios − agendamentos pendentes/confirmados − deslocamento entre visitas, filtrado por período e dentro dos bairros atendidos.
 3. **Duração total** = soma das durações dos serviços escolhidos; **total** = soma dos preços (ex. Corte 80 + Escova 65 = R$ 145).
 4. **Resposta a pedido**: aceitar → confirma; sugerir outro horário → cliente notificada; recusar → libera horário.
@@ -206,7 +247,7 @@ Todo o conteúdo atual é **fictício e sinalizado como tal** ("perfis de exempl
 1. **Modelo de receita indefinido.** O site de captação agora diz "as condições são apresentadas antes de você ativar o perfil" (sem citar repasse), mas o painel de Ganhos ainda diz "O repasse à HomeHair ainda precisa ser definido". Decidir entre comissão, mensalidade ou gratuito no início, e alinhar os dois textos. Quem pergunta "quanto custa?" precisa de resposta.
 1a. **Posicionamento × operação**: o site promete "controle financeiro" (ganhos, recebimentos, extrato) e "rota do dia"; o painel precisa entregar isso (Ganhos tem "Baixar extrato"; "Abrir rota" depende de integração de mapas). Garantir que o MVP cubra o que o site promete.
 2. **Pagamento só presencial**: sem cobrança online, sinal ou política de no-show/cancelamento tardio.
-3. **Aceite vs. reserva imediata**: a cliente vê "Visita agendada!", mas o painel trata como pedido pendente. Definir tempo limite de resposta e o que acontece se expirar.
+3. **Aceite vs. reserva imediata**: *resolvido em parte*: agendamento só fecha no aceite, com pedido a várias profissionais (4.9). Falta definir o **tempo limite de resposta** da profissional, o prazo de expiração do grupo e o máximo de profissionais por pedido.
 4. **Prazo de cancelamento/remarcação** ("com antecedência") sem valor.
 5. **Valores divergentes**: componente de resumo mostra R$ 140 (corte+escova), mas perfil/painel/confirmação usam R$ 145 (80+65); site de captação cita "Corte + escova R$ 140" em uma visita. Padronizar (preço é por profissional).
 6. **Ganhos**: "26 visitas" vs "21 cortes e 11 escovas" (32) — presumivelmente combos contam nos dois; deixar explícito. Média R$ 92 (2.395/26).
